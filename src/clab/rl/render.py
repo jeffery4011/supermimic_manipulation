@@ -30,7 +30,7 @@ _RENDER_FIELDS = frozenset({"body_pos", "body_quat", "geom_pos", "geom_quat", "g
 
 
 class ImaginationRenderer:
-    def __init__(self, env, binding, *, batch: int, cameras=None, data=("rgb", "depth")):
+    def __init__(self, env, binding, *, batch: int, cameras=None, data=("rgb", "depth"), contact_budget: int = 8):
         sim = env.sim
         # Dynamics randomization expands mass/friction/damping per world; kinematics and rendering never read those.
         # Geometry, pose or camera fields expanded per world would index out of range for another batch size.
@@ -44,8 +44,10 @@ class ImaginationRenderer:
         self.env, self.binding, self.batch, self.data_types = env, binding, batch, tuple(data)
         self.model = sim.wp_model
         mj_model = sim.mj_model
+        # Rendering never reads contacts or constraints, so its Data gets a token budget instead of the physics one
+        # (which is sized for the collection worlds and would be allocated again for every imagined state).
         self.data = mjw.put_data(
-            mj_model, sim.mj_data, nworld=batch, nconmax=sim.cfg.nconmax, njmax=sim.cfg.njmax
+            mj_model, sim.mj_data, nworld=batch, nconmax=contact_budget, njmax=contact_budget
         )
         ref = self.sensors[0].cfg
         active = {s.camera_idx for s in self.sensors}

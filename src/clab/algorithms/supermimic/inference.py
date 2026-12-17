@@ -11,15 +11,25 @@ import torch
 
 from .config import SuperMimicConfig
 from .networks import ACTOR_INPUT_NORMALIZATION, Policy
+from .visual import VisualPolicy, prepare_depth
 
 
 class SuperMimicPolicy:
-    """Frozen deterministic actor with the task's unchanged observation budget."""
+    """Frozen deterministic actor with the task's unchanged observation budget.
 
-    def __init__(self, actor, num_envs, obs_dim, action_dim):
+    A visual actor (`config.visual`) also reads depth from the env's camera sensor, scaled as in training."""
+
+    def __init__(self, actor, num_envs, obs_dim, action_dim, *, env=None, config=None):
         self.actor = actor.eval().requires_grad_(False)
         self.num_envs = num_envs
         self.obs_dim, self.action_dim = obs_dim, action_dim
+        self.env, self.config = env, config
+
+    def _images(self):
+        if self.config is None or not self.config.visual:
+            return None
+        cfg = self.config
+        return prepare_depth(self.env.scene.sensors[cfg.camera].data.depth, cfg.depth_near, cfg.depth_far)
 
     @torch.inference_mode()
     def __call__(self, observations):
@@ -30,7 +40,7 @@ class SuperMimicPolicy:
             )
         if obs.dtype != torch.float32 or not bool(torch.isfinite(obs).all()):
             raise ValueError("SuperMimic actor input must be finite float32")
-        action = self.actor(obs)
+        action = self.actor(obs, self._images())
         if action.shape != (self.num_envs, self.action_dim) or not bool(
             torch.isfinite(action).all()
         ):
@@ -55,9 +65,21 @@ def load_policy(env, checkpoint: Path, *, task_name: str):
     agent = state.get("agent")
     if not isinstance(agent, dict) or not isinstance(agent.get("policy"), dict):
         raise ValueError("SuperMimic checkpoint lacks its actor state")
-    actor = Policy(obs_dim, action_dim, config.policy_hidden, amp=config.amp).to(env.device)
+    if config.visual:
+        actor = VisualPolicy(
+            obs_dim, action_dim, (config.image_height, config.image_width), 1,
+            hidden=config.policy_hidden, amp=config.amp,
+        ).to(env.device)
+    else:
+        actor = Policy(obs_dim, action_dim, config.policy_hidden, amp=config.amp).to(env.device)
     actor.load_state_dict(agent["policy"], strict=True)
     if any(not bool(torch.isfinite(value).all()) for value in actor.state_dict().values()):
         raise ValueError("SuperMimic checkpoint has non-finite actor values")
     actor.validate_normalization()
-    return SuperMimicPolicy(actor, env.num_envs, obs_dim, action_dim)
+    return SuperMimicPolicy(actor, env.num_envs, obs_dim, action_dim, env=env, config=config)
+
+
+def checkpoint_config(checkpoint: Path) -> SuperMimicConfig:
+    """The algorithm settings saved in a checkpoint, read before the env exists (a visual actor needs cameras)."""
+    state = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
+    return SuperMimicConfig(**state["config"])

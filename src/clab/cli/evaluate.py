@@ -86,7 +86,7 @@ def run(args):
     import torch
     from mjlab.envs import ManagerBasedRlEnv
 
-    from clab.algorithms.supermimic.inference import load_policy
+    from clab.algorithms.supermimic.inference import checkpoint_config, load_policy
     from clab.rl.env_cfg import make_train_env_cfg
     from clab.simulation import configure_cuda_graph
 
@@ -104,9 +104,11 @@ def run(args):
         worlds = min(args.num_envs, max(len(held) if multiplier == 1 else 0, len(protocol)))
         initial = (held if multiplier == 1 else protocol)[:worlds]
         categories, seeds = zip(*initial, strict=True)
+        saved = checkpoint_config(args.checkpoint)
         cfg = make_train_env_cfg(
             args.task, worlds, args.bank, play=True, latency_steps=args.control_latency,
             forced_category=categories + categories[-1:] * (worlds - len(initial)), episode_seeds=seeds,
+            cameras=saved.visual, camera_size=(saved.image_width, saved.image_height),
         )
         cfg.episode_length_s *= multiplier
         env = ManagerBasedRlEnv(cfg, device=args.device)
