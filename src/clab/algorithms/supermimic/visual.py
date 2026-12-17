@@ -35,25 +35,34 @@ def proprio_index(frame_dim: int = FRAME_DIM, history: int = HISTORY, columns=PR
     return torch.tensor([t * frame_dim + c for t in range(history) for c in columns], dtype=torch.long)
 
 
-class ImageEncoder(nn.Module):
-    """Small CNN over an image, then an MLP joining its feature with the proprioception history."""
+def _tower(image_shape, channels, feature_dim):
+    cnn = nn.Sequential(
+        nn.Conv2d(channels, 16, 5, stride=2, padding=2), nn.ELU(),
+        nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.ELU(),
+        nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.ELU(),
+        nn.Flatten(),
+    )
+    with torch.no_grad():
+        flat = cnn(torch.zeros(1, channels, *image_shape)).shape[1]
+    return nn.ModuleDict({"cnn": cnn, "project": nn.Linear(flat, feature_dim)})
 
-    def __init__(self, image_shape, image_channels, proprio_dim, hidden, latent_dim, feature_dim=128):
+
+class ImageEncoder(nn.Module):
+    """One small CNN tower per camera (the views are not spatially aligned, so they are not stacked as one image),
+    then an MLP joining the features with the proprioception history. `image_channels` is the total over cameras."""
+
+    def __init__(self, image_shape, image_channels, proprio_dim, hidden, latent_dim, feature_dim=128, cameras=1):
         super().__init__()
-        self.cnn = nn.Sequential(
-            nn.Conv2d(image_channels, 16, 5, stride=2, padding=2), nn.ELU(),
-            nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.ELU(),
-            nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.ELU(),
-            nn.Flatten(),
-        )
-        with torch.no_grad():
-            flat = self.cnn(torch.zeros(1, image_channels, *image_shape)).shape[1]
-        self.project = nn.Linear(flat, feature_dim)
-        self.head = mlp(feature_dim + proprio_dim, hidden, latent_dim)
+        if image_channels % cameras:
+            raise ValueError("image_channels must be a multiple of the camera count")
+        self.per_camera = image_channels // cameras
+        self.towers = nn.ModuleList(_tower(image_shape, self.per_camera, feature_dim) for _ in range(cameras))
+        self.head = mlp(cameras * feature_dim + proprio_dim, hidden, latent_dim)
 
     def forward(self, image: torch.Tensor, proprio: torch.Tensor) -> torch.Tensor:
-        feature = nn.functional.elu(self.project(self.cnn(image)))
-        return self.head(torch.cat((feature, proprio), -1))
+        views = image.split(self.per_camera, dim=1)
+        features = [nn.functional.elu(t["project"](t["cnn"](v))) for t, v in zip(self.towers, views, strict=True)]
+        return self.head(torch.cat((*features, proprio), -1))
 
 
 class VisualActor(nn.Module):
@@ -69,6 +78,7 @@ class VisualActor(nn.Module):
         image_hidden=(512, 256),
         amp: str = "none",
         teacher: bool = False,
+        cameras: int = 1,
     ):
         super().__init__()
         self.amp, self.latent_dim = amp, latent_dim
@@ -79,7 +89,9 @@ class VisualActor(nn.Module):
         # The teacher reads object poses from the observation, so the deployable actor never needs it; it exists only
         # for the latent-alignment ablation. Default off: the actor sees images and proprioception only.
         self.state_encoder = mlp(obs_dim, hidden, latent_dim) if teacher else None
-        self.image_encoder = ImageEncoder(image_shape, image_channels, proprio_dim, image_hidden, latent_dim)
+        self.image_encoder = ImageEncoder(
+            image_shape, image_channels, proprio_dim, image_hidden, latent_dim, cameras=cameras
+        )
         self.decoder = mlp(latent_dim + proprio_dim, hidden, action_dim)
         with torch.no_grad():
             self.decoder[-1].weight.mul_(0.01)
@@ -122,25 +134,35 @@ def prepare_rgb(rgb: torch.Tensor) -> torch.Tensor:
 
 
 def prepare_images(images: dict, cfg) -> torch.Tensor:
-    """Encoder input from a renderer or camera-sensor result ({'rgb': ..., 'depth': ...}), per `cfg.modality`."""
-    if cfg.modality == "rgb":
-        return prepare_rgb(images["rgb"])
-    return prepare_depth(images["depth"], cfg.depth_near, cfg.depth_far)
+    """Encoder input from {camera: {'rgb': ..., 'depth': ...}} (renderer or sensor data), per `cfg.modality`:
+    the cameras' channels concatenated in `cfg.cameras` order."""
+    out = []
+    for name in cfg.cameras:
+        view = images[name]
+        out.append(prepare_rgb(view["rgb"]) if cfg.modality == "rgb"
+                   else prepare_depth(view["depth"], cfg.depth_near, cfg.depth_far))
+    return torch.cat(out, dim=1)
 
 
 def image_channels(cfg) -> int:
-    return 3 if cfg.modality == "rgb" else 1
+    return (3 if cfg.modality == "rgb" else 1) * len(cfg.cameras)
+
+
+def sensor_images(scene_sensors, cfg) -> dict:
+    """Current camera-sensor data of the cfg's cameras, in the layout `prepare_images` takes."""
+    return {name: {"rgb": scene_sensors[name].data.rgb, "depth": scene_sensors[name].data.depth}
+            for name in cfg.cameras}
 
 
 class VisualPolicy(nn.Module):
     """`Policy`-compatible wrapper: running observation normalization, then `VisualActor(obs, images)`."""
 
     def __init__(self, obs_dim: int, action_dim: int, image_shape, image_channels=1, *, hidden=(2048, 1024, 512, 256),
-                 amp="none", teacher=False, **actor_kwargs):
+                 amp="none", teacher=False, cameras=1, **actor_kwargs):
         super().__init__()
         self.obs_norm = EmpiricalNormalization(obs_dim)
         self.actor = VisualActor(obs_dim, action_dim, image_shape, image_channels, hidden=hidden, amp=amp,
-                                 teacher=teacher, **actor_kwargs)
+                                 teacher=teacher, cameras=cameras, **actor_kwargs)
 
     @property
     def mlps(self):

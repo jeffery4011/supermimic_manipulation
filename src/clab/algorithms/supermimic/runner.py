@@ -30,7 +30,7 @@ from .buffer import ReplayBuffer
 from .config import SuperMimicConfig
 from .networks import ACTOR_INPUT_NORMALIZATION
 from .timing import CompileTiming, DiagnosticTiming
-from .visual import prepare_images
+from .visual import prepare_images, sensor_images
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -452,8 +452,7 @@ class SuperMimicRunner:
         cfg = self.agent.cfg
         if not cfg.visual:
             return None
-        data = self.env.scene.sensors[cfg.camera].data
-        return prepare_images({"rgb": data.rgb, "depth": data.depth}, cfg)
+        return prepare_images(sensor_images(self.env.scene.sensors, cfg), cfg)
 
     def _observe_rows(self, rows):
         data = self.buffer.data

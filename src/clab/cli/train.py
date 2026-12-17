@@ -28,6 +28,14 @@ def _parse_widths(text: str) -> tuple[int, ...]:
     return widths
 
 
+def _parse_cameras(value):
+    names = value.split(",")
+    unknown = set(names) - {"wrist_camera", "env_camera", "overview"}
+    if unknown or len(set(names)) != len(names):
+        raise argparse.ArgumentTypeError("expected distinct names from wrist_camera, env_camera, overview")
+    return value
+
+
 def add_arguments(parser):
     add_control_latency(parser, default=None)
     parser.add_argument("--task", help="training task (defaults to the saved task on resume)")
@@ -84,8 +92,9 @@ def add_arguments(parser):
     parser.add_argument("--optimizer", choices=("muon", "adam", "hybrid"), help="learning optimizer (default: muon)")
     parser.add_argument("--visual", action="store_true",
                         help="actor sees depth from --camera plus proprioception, never object poses")
-    parser.add_argument("--camera", choices=("wrist_camera", "env_camera", "overview"),
-                        help="camera for the visual actor (default: wrist_camera)")
+    parser.add_argument("--camera", type=_parse_cameras,
+                        help="camera(s) for the visual actor, comma-separated from wrist_camera,env_camera,overview "
+                             "(default: wrist_camera)")
     parser.add_argument("--modality", choices=("depth", "rgb"), help="visual actor input (default: depth)")
     parser.add_argument("--image-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
                         help="visual actor image size, 16:9 (default: 64 36)")

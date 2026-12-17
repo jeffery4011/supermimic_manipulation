@@ -82,10 +82,31 @@ def test_prepare_images_modalities():
 
     rgb = torch.randint(0, 256, (B, 36, 64, 3), dtype=torch.uint8)
     depth = torch.rand(B, 36, 64, 1) * 2
-    images = {"rgb": rgb, "depth": depth}
-    cfg_rgb = SimpleNamespace(modality="rgb", depth_near=0.1, depth_far=1.5)
-    cfg_depth = SimpleNamespace(modality="depth", depth_near=0.1, depth_far=1.5)
+    images = {"wrist_camera": {"rgb": rgb, "depth": depth}}
+    cfg_rgb = SimpleNamespace(modality="rgb", depth_near=0.1, depth_far=1.5, cameras=("wrist_camera",))
+    cfg_depth = SimpleNamespace(modality="depth", depth_near=0.1, depth_far=1.5, cameras=("wrist_camera",))
     a, b = prepare_images(images, cfg_rgb), prepare_images(images, cfg_depth)
     assert a.shape == (B, 3, 36, 64) and b.shape == (B, 1, 36, 64)
     assert a.min() >= -0.5 and a.max() <= 0.5 and b.min() >= -0.5 and b.max() <= 0.5
     assert image_channels(cfg_rgb) == 3 and image_channels(cfg_depth) == 1
+
+
+def test_two_camera_towers_and_channel_order():
+    from types import SimpleNamespace
+
+    from clab.algorithms.supermimic.visual import image_channels, prepare_images
+
+    cfg = SimpleNamespace(modality="rgb", depth_near=0.1, depth_far=1.5, cameras=("env_camera", "wrist_camera"))
+    views = {n: {"rgb": torch.randint(0, 256, (B, 36, 64, 3), dtype=torch.uint8), "depth": torch.rand(B, 36, 64, 1)}
+             for n in cfg.cameras}
+    x = prepare_images(views, cfg)
+    assert x.shape == (B, 6, 36, 64) and image_channels(cfg) == 6
+    actor = VisualActor(FRAME_DIM * HISTORY, A, SHAPE, 6, hidden=(64, 32), image_hidden=(32,), cameras=2)
+    assert len(actor.image_encoder.towers) == 2
+    obs = torch.randn(B, FRAME_DIM * HISTORY)
+    action = actor(obs, x)
+    assert action.shape == (B, A)
+    # Each tower must matter: changing only the second camera changes the action.
+    x2 = x.clone()
+    x2[:, 3:] = torch.rand_like(x2[:, 3:]) - 0.5
+    assert not torch.equal(actor(obs, x2), action)

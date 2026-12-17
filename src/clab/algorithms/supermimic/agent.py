@@ -264,7 +264,7 @@ class SuperMimicAgent:
         if cfg.visual:
             self.policy = VisualPolicy(
                 mdp.obs_dim, mdp.action_dim, (cfg.image_height, cfg.image_width), image_channels(cfg),
-                hidden=cfg.policy_hidden, amp=cfg.amp,
+                hidden=cfg.policy_hidden, amp=cfg.amp, cameras=len(cfg.cameras),
             ).to(self.device)
         else:
             self.policy = Policy(mdp.obs_dim, mdp.action_dim, cfg.policy_hidden, amp=cfg.amp).to(
@@ -547,8 +547,7 @@ class SuperMimicAgent:
             return None
         if self.renderer is None:
             raise ValueError("A visual actor needs set_renderer before imagination")
-        images = self.renderer.render(state.detach(), context.detach())[self.cfg.camera]
-        return prepare_images(images, self.cfg)
+        return prepare_images(self.renderer.render(state.detach(), context.detach()), self.cfg)
 
     def _imagine_step(self, state, obs, context, index=None, images=None):
         """One imagined transition as a pure tensor function (optionally compiled).

@@ -11,7 +11,7 @@ import torch
 
 from .config import SuperMimicConfig
 from .networks import ACTOR_INPUT_NORMALIZATION, Policy
-from .visual import VisualPolicy, image_channels, prepare_images
+from .visual import VisualPolicy, image_channels, prepare_images, sensor_images
 
 
 class SuperMimicPolicy:
@@ -28,8 +28,7 @@ class SuperMimicPolicy:
     def _images(self):
         if self.config is None or not self.config.visual:
             return None
-        data = self.env.scene.sensors[self.config.camera].data
-        return prepare_images({"rgb": data.rgb, "depth": data.depth}, self.config)
+        return prepare_images(sensor_images(self.env.scene.sensors, self.config), self.config)
 
     @torch.inference_mode()
     def __call__(self, observations):
@@ -68,7 +67,7 @@ def load_policy(env, checkpoint: Path, *, task_name: str):
     if config.visual:
         actor = VisualPolicy(
             obs_dim, action_dim, (config.image_height, config.image_width), image_channels(config),
-            hidden=config.policy_hidden, amp=config.amp,
+            hidden=config.policy_hidden, amp=config.amp, cameras=len(config.cameras),
         ).to(env.device)
     else:
         actor = Policy(obs_dim, action_dim, config.policy_hidden, amp=config.amp).to(env.device)

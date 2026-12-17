@@ -48,7 +48,7 @@ class SuperMimicConfig:
     # Visual actor: images (depth from one camera) plus proprioception, no object pose in the actor input. Imagined
     # states are rendered with clab.rl.render outside the compiled step; see algorithms/supermimic/visual.py.
     visual: bool = False
-    camera: str = "wrist_camera"
+    camera: str = "wrist_camera"  # one camera name, or several joined by commas ("env_camera,wrist_camera")
     modality: str = "depth"  # "depth" (metres, one channel) or "rgb" (three channels); the camera must render it
     image_height: int = 36
     image_width: int = 64
@@ -59,6 +59,10 @@ class SuperMimicConfig:
         for name in ("wm_hidden", "policy_hidden", "critic_hidden"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         self.validate()
+
+    @property
+    def cameras(self) -> tuple[str, ...]:
+        return tuple(self.camera.split(","))
 
     def validate(self) -> None:
         if self.visual and self.modality not in ("depth", "rgb"):
