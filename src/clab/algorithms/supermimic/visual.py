@@ -67,6 +67,7 @@ class VisualActor(nn.Module):
         hidden=(2048, 1024, 512, 256),
         image_hidden=(512, 256),
         amp: str = "none",
+        teacher: bool = False,
     ):
         super().__init__()
         self.amp, self.latent_dim = amp, latent_dim
@@ -74,7 +75,9 @@ class VisualActor(nn.Module):
         proprio_dim = len(self.proprio_index)
         if obs_dim != FRAME_DIM * HISTORY:
             raise ValueError(f"expected a {HISTORY}-frame history of {FRAME_DIM}-D frames, got obs_dim {obs_dim}")
-        self.state_encoder = mlp(obs_dim, hidden, latent_dim)
+        # The teacher reads object poses from the observation, so the deployable actor never needs it; it exists only
+        # for the latent-alignment ablation. Default off: the actor sees images and proprioception only.
+        self.state_encoder = mlp(obs_dim, hidden, latent_dim) if teacher else None
         self.image_encoder = ImageEncoder(image_shape, image_channels, proprio_dim, image_hidden, latent_dim)
         self.decoder = mlp(latent_dim + proprio_dim, hidden, action_dim)
         with torch.no_grad():
@@ -86,6 +89,8 @@ class VisualActor(nn.Module):
 
     def latent(self, obs: torch.Tensor, image: torch.Tensor | None = None) -> torch.Tensor:
         if image is None:
+            if self.state_encoder is None:
+                raise ValueError("This actor has no privileged state encoder (teacher=False)")
             return torch.tanh(run_mlp(self.state_encoder, obs, self.amp))
         return torch.tanh(self.image_encoder(image, self._proprio(obs)))
 
@@ -96,7 +101,8 @@ class VisualActor(nn.Module):
     def alignment_loss(self, obs: torch.Tensor, image: torch.Tensor) -> torch.Tensor:
         """Per-sample mean squared distance of the visual latent to the stop-gradient state latent.
 
-        Only the visual encoder receives gradient (the target is detached, and the proprioception input is shared)."""
+        Only the visual encoder receives gradient (the target is detached, and the proprioception input is shared).
+        Needs teacher=True."""
         with torch.no_grad():
             target = self.latent(obs)
         return ((self.latent(obs, image) - target) ** 2).mean(-1)

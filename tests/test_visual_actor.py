@@ -7,8 +7,8 @@ from clab.algorithms.supermimic.visual import FRAME_DIM, HISTORY, VisualActor, p
 B, A, SHAPE = 6, 7, (36, 64)
 
 
-def _actor(channels=1):
-    return VisualActor(FRAME_DIM * HISTORY, A, SHAPE, channels, hidden=(64, 32), image_hidden=(32,))
+def _actor(channels=1, teacher=True):
+    return VisualActor(FRAME_DIM * HISTORY, A, SHAPE, channels, hidden=(64, 32), image_hidden=(32,), teacher=teacher)
 
 
 def _grads(module):
@@ -61,3 +61,15 @@ def test_visual_path_ignores_object_columns_of_the_observation():
 def test_rgb_channels():
     actor = _actor(3)
     assert actor(torch.randn(B, FRAME_DIM * HISTORY), torch.rand(B, 3, *SHAPE)).shape == (B, A)
+
+
+def test_default_actor_has_no_object_state_path():
+    actor = VisualActor(FRAME_DIM * HISTORY, A, SHAPE, 1, hidden=(64, 32), image_hidden=(32,))
+    assert actor.state_encoder is None
+    obs, image = torch.randn(B, FRAME_DIM * HISTORY), torch.rand(B, 1, *SHAPE)
+    assert actor(obs, image).shape == (B, A)
+    try:
+        actor(obs)
+    except ValueError:
+        return
+    raise AssertionError("state path should be unavailable without a teacher")
