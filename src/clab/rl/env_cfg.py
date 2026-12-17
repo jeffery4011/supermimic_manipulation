@@ -148,16 +148,20 @@ def make_train_env_cfg(
     forced_category=None,
     episode_seeds=None,
     latency_steps: tuple[int, ...] = (0,),
+    cameras: bool = False,
+    camera_size: tuple[int, int] = (320, 180),
 ) -> ManagerBasedRlEnvCfg:
     """Build a KUKA task, using native category zero when no bank is given.
 
-    Each episode draws uniformly from `latency_steps` in units of 50 ms.
+    Each episode draws uniformly from `latency_steps` in units of 50 ms. `cameras=True` adds the wrist, env and
+    overview image sensors at `camera_size` (width, height); the policy and world model do not read them.
     """
     task = load_task(task_name)
     if task.name not in TASK_BINDINGS:
         raise ValueError(f"No SuperMimic training environment defined for {task.name}")
     scene = make_scene_cfg(
-        num_envs=num_envs, joint_pos=np.radians(names.HOME_POSE_DEG), actuation="torque"
+        num_envs=num_envs, joint_pos=np.radians(names.HOME_POSE_DEG), actuation="torque",
+        cameras=cameras, width=camera_size[0], height=camera_size[1],
     )
     sim = collection_sim_cfg(task)
     if play and task.name in (
@@ -178,7 +182,7 @@ def make_train_env_cfg(
     scene = replace(
         scene,
         entities={**scene.entities, "robot": imp_robot_cfg(scene.entities["robot"]), **props},
-        sensors=(*sensors, *task.sensors),
+        sensors=(*scene.sensors, *sensors, *task.sensors),
     )
 
     mode, dtype = ("terminate", torch.float64) if play else ("log", torch.float32)
