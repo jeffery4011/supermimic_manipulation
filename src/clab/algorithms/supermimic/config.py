@@ -49,6 +49,11 @@ class SuperMimicConfig:
     # states are rendered with clab.rl.render outside the compiled step; see algorithms/supermimic/visual.py.
     visual: bool = False
     camera: str = "wrist_camera"  # one camera name, or several joined by commas ("env_camera,wrist_camera")
+    # Privileged teacher (reads object poses) trained jointly with the image encoder through one decoder, as in
+    # SuperVisualMimic; the image encoder is pulled to the teacher latent. Training only: the deployed actor is image-only.
+    teacher: bool = False
+    teacher_fraction: float = 0.5
+    alignment_weight: float = 0.1
     modality: str = "depth"  # "depth" (metres, one channel) or "rgb" (three channels); the camera must render it
     image_height: int = 36
     image_width: int = 64
@@ -65,6 +70,10 @@ class SuperMimicConfig:
         return tuple(self.camera.split(","))
 
     def validate(self) -> None:
+        if self.teacher and not self.visual:
+            raise ValueError("teacher needs visual (it trains the image encoder against it)")
+        if not 0 <= self.teacher_fraction < 1 or self.alignment_weight < 0:
+            raise ValueError("teacher_fraction must be in [0, 1) and alignment_weight nonnegative")
         if self.visual and self.modality not in ("depth", "rgb"):
             raise ValueError("modality must be 'depth' or 'rgb'")
         if self.visual and (self.image_height < 8 or self.image_width < 8 or not 0 <= self.depth_near < self.depth_far):

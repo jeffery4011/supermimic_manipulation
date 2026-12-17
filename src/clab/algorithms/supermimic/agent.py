@@ -265,6 +265,7 @@ class SuperMimicAgent:
             self.policy = VisualPolicy(
                 mdp.obs_dim, mdp.action_dim, (cfg.image_height, cfg.image_width), image_channels(cfg),
                 hidden=cfg.policy_hidden, amp=cfg.amp, cameras=len(cfg.cameras),
+                teacher=cfg.teacher, teacher_fraction=cfg.teacher_fraction,
             ).to(self.device)
         else:
             self.policy = Policy(mdp.obs_dim, mdp.action_dim, cfg.policy_hidden, amp=cfg.amp).to(
@@ -557,7 +558,7 @@ class SuperMimicAgent:
         the loss, targets and gradient norms after the update.
         """
         features = self.mdp.critic_features(state, context, obs)
-        action = self.policy(obs, images)
+        action, align = self.policy.act(obs, images)
         command, setpoint, tendon = self.mdp.command_inputs(state, action, context)
         if self.cfg.wm_ensemble_size == 1:
             delta = self.wm.predict_delta(command)
@@ -594,6 +595,7 @@ class SuperMimicAgent:
             flags,
             in_range,
             disagreement.detach(),
+            align,
         )
 
     def _sample_starts(self, buffer):
@@ -635,15 +637,17 @@ class SuperMimicAgent:
             state = state.detach().requires_grad_()
             obs = obs.detach().requires_grad_()
         rewards, dones, features, disagreements = [], [], [], []
+        aligns = self._aligns = []  # read by _policy_loss right after this rollout
         valid = torch.ones(len(self._IMAGINATION_CHECKS), dtype=torch.bool, device=self.device)
         in_range = torch.ones((), dtype=torch.bool, device=self.device)
         for step in range(cfg.horizon):
-            feature, next_state, reward, done, next_obs, flags, ok_range, disagreement = (
+            feature, next_state, reward, done, next_obs, flags, ok_range, disagreement, align = (
                 imagine_step(
                     state, obs, context, None if indices is None else indices[step], self._render(state, context)
                 )
             )
             disagreements.append(disagreement)
+            aligns.append(align)
             if step == 0:  # Static shapes; checking once needs no synchronization.
                 if feature.shape != (state.shape[0], self.mdp.critic_dim):
                     raise ValueError("MDP critic_features must have shape (batch, critic_dim)")
@@ -692,7 +696,11 @@ class SuperMimicAgent:
         discount = cfg.gamma ** torch.arange(cfg.horizon, device=self.device)[:, None]
         objective = (discount * before * reward_tensor).sum(0)
         objective = objective + cfg.gamma**cfg.horizon * final_survival * self._bootstrap_value(features[-1])
-        return -objective.mean()
+        loss = -objective.mean()
+        if cfg.teacher:
+            # Latent alignment of the image encoder to the teacher on imagined states, survival-weighted like the return.
+            loss = loss + cfg.alignment_weight * (before * torch.stack(self._aligns)).sum(0).mean()
+        return loss
 
     def _microbatch_update(self, start, micro, *, actor):
         batch = start["s"].shape[0]
@@ -711,7 +719,7 @@ class SuperMimicAgent:
         metrics = {}
         if actor:
             self.policy_optimizer.zero_grad(set_to_none=True)
-            loss = reward = survival = numerator = denominator = 0
+            loss = reward = survival = numerator = denominator = alignment = 0
         for chunk in range(chunks):
             rows = slice(chunk * micro, (chunk + 1) * micro)
             sub = {key: value[rows] for key, value in start.items()}
@@ -723,6 +731,8 @@ class SuperMimicAgent:
                 sub_loss.backward()
                 loss = loss + sub_loss.detach()
                 survival = survival + final.detach().mean() / chunks
+                if self.cfg.teacher:
+                    alignment = alignment + (before.detach() * torch.stack(self._aligns)).sum(0).mean() / chunks
                 reward = reward + (before.detach() * r.detach()).sum(0).mean() / chunks
                 if self.cfg.wm_ensemble_size > 1:
                     numerator = numerator + (torch.stack(disagreements) * before.detach()).sum()
@@ -733,6 +743,8 @@ class SuperMimicAgent:
             in_range &= bounds
         if actor:
             metrics = dict(policy_loss=loss, imagined_reward=reward, imagined_survival=survival)
+            if self.cfg.teacher:
+                metrics["alignment"] = alignment
             if self.cfg.wm_ensemble_size > 1:
                 disagreement = numerator / denominator.clamp_min(1)
                 metrics["imagined_disagreement"] = disagreement
@@ -767,6 +779,8 @@ class SuperMimicAgent:
             "imagined_survival": final_survival.detach().mean(),
             "policy_grad_norm": grad.detach(),
         }
+        if cfg.teacher:
+            metrics["alignment"] = (before * torch.stack(self._aligns)).sum(0).mean()
         if cfg.wm_ensemble_size > 1:
             # Survival-weighted mean over reachable imagined steps (as the reward).
             disagreement = (torch.stack(disagreements) * before).sum() / before.sum().clamp_min(1)

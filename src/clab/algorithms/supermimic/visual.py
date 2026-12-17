@@ -111,6 +111,26 @@ class VisualActor(nn.Module):
         z = self.latent(obs, image)
         return run_mlp(self.decoder, torch.cat((z, self._proprio(obs)), -1), self.amp)
 
+    def act(self, obs: torch.Tensor, images: torch.Tensor, teacher_rows: int = 0):
+        """Action and per-row alignment for a batch whose first `teacher_rows` rows act through the privileged state
+        encoder and the rest through the images (SuperVisualMimic's slot split). The alignment of a visual row is the
+        mean squared distance of its latent to the stop-gradient state latent of the same observation (zero for
+        teacher rows and without a teacher)."""
+        n = obs.shape[0]
+        if teacher_rows and self.state_encoder is None:
+            raise ValueError("teacher_rows needs an actor built with teacher=True")
+        visual = self.latent(obs[teacher_rows:], images[teacher_rows:])
+        z = visual
+        align = obs.new_zeros(n)
+        if self.state_encoder is not None:
+            with torch.no_grad():
+                target = self.latent(obs[teacher_rows:])
+            align = torch.cat((obs.new_zeros(teacher_rows), ((visual - target) ** 2).mean(-1)))
+            if teacher_rows:
+                z = torch.cat((self.latent(obs[:teacher_rows]), visual))
+        action = run_mlp(self.decoder, torch.cat((z, self._proprio(obs)), -1), self.amp)
+        return action, align
+
     def alignment_loss(self, obs: torch.Tensor, image: torch.Tensor) -> torch.Tensor:
         """Per-sample mean squared distance of the visual latent to the stop-gradient state latent.
 
@@ -158,8 +178,11 @@ class VisualPolicy(nn.Module):
     """`Policy`-compatible wrapper: running observation normalization, then `VisualActor(obs, images)`."""
 
     def __init__(self, obs_dim: int, action_dim: int, image_shape, image_channels=1, *, hidden=(2048, 1024, 512, 256),
-                 amp="none", teacher=False, cameras=1, **actor_kwargs):
+                 amp="none", teacher=False, cameras=1, teacher_fraction=0.5, **actor_kwargs):
         super().__init__()
+        # Fraction of each batch (leading rows = leading worlds) that acts through the teacher while training. The
+        # deployed/evaluated policy sets it to 0, so it is image-only.
+        self.teacher_fraction = teacher_fraction if teacher else 0.0
         self.obs_norm = EmpiricalNormalization(obs_dim)
         self.actor = VisualActor(obs_dim, action_dim, image_shape, image_channels, hidden=hidden, amp=amp,
                                  teacher=teacher, cameras=cameras, **actor_kwargs)
@@ -171,9 +194,13 @@ class VisualPolicy(nn.Module):
         return tuple(m for m in (actor.state_encoder, actor.image_encoder.head, actor.decoder) if m is not None)
 
     def forward(self, obs, images=None):
+        return self.act(obs, images)[0]
+
+    def act(self, obs, images=None):
+        """(action, per-row alignment). See `VisualActor.act`."""
         if images is None:
-            raise ValueError("VisualPolicy needs images; the object-state path is only for a teacher actor")
-        return self.actor(self.obs_norm(obs), images)
+            raise ValueError("VisualPolicy needs images")
+        return self.actor.act(self.obs_norm(obs), images, round(obs.shape[0] * self.teacher_fraction))
 
     def validate_normalization(self) -> None:
         from .networks import Policy

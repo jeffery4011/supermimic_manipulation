@@ -110,3 +110,47 @@ def test_two_camera_towers_and_channel_order():
     x2 = x.clone()
     x2[:, 3:] = torch.rand_like(x2[:, 3:]) - 0.5
     assert not torch.equal(actor(obs, x2), action)
+
+
+def _policy(teacher=True, fraction=0.5):
+    from clab.algorithms.supermimic.visual import VisualPolicy
+
+    return VisualPolicy(FRAME_DIM * HISTORY, A, SHAPE, 1, hidden=(64, 32), image_hidden=(32,), teacher=teacher,
+                        teacher_fraction=fraction)
+
+
+def test_teacher_split_alignment_and_gradients():
+    policy = _policy()
+    obs, images = torch.randn(8, FRAME_DIM * HISTORY), torch.rand(8, 1, *SHAPE)
+    action, align = policy.act(obs, images)
+    assert action.shape == (8, A) and align.shape == (8,)
+    assert torch.all(align[:4] == 0) and torch.all(align[4:] > 0)  # first half is teacher rows
+    (action.sum() + align.sum()).backward()
+    assert all(g is not None for g in _grads(policy.actor.state_encoder))  # teacher rows train it through the decoder
+    assert all(g is not None for g in _grads(policy.actor.image_encoder))
+    assert all(g is not None for g in _grads(policy.actor.decoder))
+
+
+def test_alignment_only_moves_the_image_encoder():
+    policy = _policy()
+    obs, images = torch.randn(8, FRAME_DIM * HISTORY), torch.rand(8, 1, *SHAPE)
+    _, align = policy.act(obs, images)
+    align.sum().backward()
+    assert all(g is not None for g in _grads(policy.actor.image_encoder))
+    assert all(g is None for g in _grads(policy.actor.state_encoder))
+    assert all(g is None for g in _grads(policy.actor.decoder))
+
+
+def test_deployed_policy_is_image_only_and_ignores_object_columns():
+    policy = _policy()
+    policy.teacher_fraction = 0.0
+    policy.eval()
+    obs, images = torch.randn(8, FRAME_DIM * HISTORY), torch.rand(8, 1, *SHAPE)
+    scrambled = obs.clone().view(8, HISTORY, FRAME_DIM)
+    scrambled[:, :, :9] = torch.randn_like(scrambled[:, :, :9])
+    scrambled[:, :, 33:] = torch.randn_like(scrambled[:, :, 33:])
+    assert torch.equal(policy(obs, images), policy(scrambled.view(8, -1), images))
+    with torch.no_grad():
+        mixed = _policy(fraction=0.5).eval()
+        mixed.load_state_dict(policy.state_dict())
+        assert not torch.equal(mixed(obs, images), mixed(scrambled.view(8, -1), images))  # teacher rows do read objects

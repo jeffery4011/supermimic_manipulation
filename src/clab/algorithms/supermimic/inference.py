@@ -67,11 +67,13 @@ def load_policy(env, checkpoint: Path, *, task_name: str):
     if config.visual:
         actor = VisualPolicy(
             obs_dim, action_dim, (config.image_height, config.image_width), image_channels(config),
-            hidden=config.policy_hidden, amp=config.amp, cameras=len(config.cameras),
+            hidden=config.policy_hidden, amp=config.amp, cameras=len(config.cameras), teacher=config.teacher,
         ).to(env.device)
     else:
         actor = Policy(obs_dim, action_dim, config.policy_hidden, amp=config.amp).to(env.device)
     actor.load_state_dict(agent["policy"], strict=True)
+    if config.visual:
+        actor.teacher_fraction = 0.0  # evaluation and deployment are image-only
     if any(not bool(torch.isfinite(value).all()) for value in actor.state_dict().values()):
         raise ValueError("SuperMimic checkpoint has non-finite actor values")
     actor.validate_normalization()

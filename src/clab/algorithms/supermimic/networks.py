@@ -224,6 +224,9 @@ class Policy(nn.Module):
     def forward(self, obs, images=None):
         return run_mlp(self.net, self.obs_norm(obs), self.amp)
 
+    def act(self, obs, images=None):
+        return self(obs), obs.new_zeros(obs.shape[0])
+
     def validate_normalization(self) -> None:
         """Reject corrupt saved moments without repairing or migrating them."""
         norm = self.obs_norm

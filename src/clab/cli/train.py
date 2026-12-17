@@ -95,6 +95,10 @@ def add_arguments(parser):
     parser.add_argument("--camera", type=_parse_cameras,
                         help="camera(s) for the visual actor, comma-separated from wrist_camera,env_camera,overview "
                              "(default: wrist_camera)")
+    parser.add_argument("--teacher", action="store_true",
+                        help="train a privileged state-encoder teacher with the image encoder aligned to it (training only)")
+    parser.add_argument("--teacher-fraction", type=float, help="fraction of worlds acting through the teacher (0.5)")
+    parser.add_argument("--alignment-weight", type=float, help="latent alignment loss weight (0.1)")
     parser.add_argument("--modality", choices=("depth", "rgb"), help="visual actor input (default: depth)")
     parser.add_argument("--image-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
                         help="visual actor image size, 16:9 (default: 64 36)")
@@ -154,6 +158,12 @@ def run(args):
         algo_overrides["visual"] = True
     if args.camera is not None:
         algo_overrides["camera"] = args.camera
+    if args.teacher:
+        algo_overrides["teacher"] = True
+    if args.teacher_fraction is not None:
+        algo_overrides["teacher_fraction"] = args.teacher_fraction
+    if args.alignment_weight is not None:
+        algo_overrides["alignment_weight"] = args.alignment_weight
     if args.modality is not None:
         algo_overrides["modality"] = args.modality
     if args.image_size is not None:
