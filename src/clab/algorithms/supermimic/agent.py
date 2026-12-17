@@ -21,7 +21,7 @@ from torch.optim._muon import _adjust_lr, _zeropower_via_newtonschulz
 
 from .config import SuperMimicConfig
 from .networks import Critic, Policy, WorldModel, WorldModelEnsemble
-from .visual import VisualPolicy, prepare_depth
+from .visual import VisualPolicy, image_channels, prepare_images
 from .wm_graph import PolicyUpdateGraph, WorldModelUpdateGraph
 
 
@@ -263,7 +263,7 @@ class SuperMimicAgent:
         self.wm = self.wm.to(self.device)
         if cfg.visual:
             self.policy = VisualPolicy(
-                mdp.obs_dim, mdp.action_dim, (cfg.image_height, cfg.image_width), 1,
+                mdp.obs_dim, mdp.action_dim, (cfg.image_height, cfg.image_width), image_channels(cfg),
                 hidden=cfg.policy_hidden, amp=cfg.amp,
             ).to(self.device)
         else:
@@ -542,13 +542,13 @@ class SuperMimicAgent:
         self.renderer = renderer
 
     def _render(self, state, context):
-        """Stop-gradient depth for the visual actor, outside the compiled step: Warp kernels cannot be traced."""
+        """Stop-gradient images for the visual actor, outside the compiled step: Warp kernels cannot be traced."""
         if not self.cfg.visual:
             return None
         if self.renderer is None:
             raise ValueError("A visual actor needs set_renderer before imagination")
-        depth = self.renderer.render(state.detach(), context.detach())[self.cfg.camera]["depth"]
-        return prepare_depth(depth, self.cfg.depth_near, self.cfg.depth_far)
+        images = self.renderer.render(state.detach(), context.detach())[self.cfg.camera]
+        return prepare_images(images, self.cfg)
 
     def _imagine_step(self, state, obs, context, index=None, images=None):
         """One imagined transition as a pure tensor function (optionally compiled).

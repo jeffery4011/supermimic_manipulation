@@ -216,7 +216,7 @@ def train(
         if algorithm.visual:
             batch = algorithm.policy_microbatch_size or algorithm.policy_batch_size
             runner.agent.set_renderer(ImaginationRenderer(
-                env, _binding(env), batch=batch, cameras=(algorithm.camera,), data=("depth",)
+                env, _binding(env), batch=batch, cameras=(algorithm.camera,), data=(algorithm.modality,)
             ))
         if resume:
             runner.load(Path(resume).resolve(strict=True))

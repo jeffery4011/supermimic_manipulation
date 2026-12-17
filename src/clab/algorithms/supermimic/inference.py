@@ -11,7 +11,7 @@ import torch
 
 from .config import SuperMimicConfig
 from .networks import ACTOR_INPUT_NORMALIZATION, Policy
-from .visual import VisualPolicy, prepare_depth
+from .visual import VisualPolicy, image_channels, prepare_images
 
 
 class SuperMimicPolicy:
@@ -28,8 +28,8 @@ class SuperMimicPolicy:
     def _images(self):
         if self.config is None or not self.config.visual:
             return None
-        cfg = self.config
-        return prepare_depth(self.env.scene.sensors[cfg.camera].data.depth, cfg.depth_near, cfg.depth_far)
+        data = self.env.scene.sensors[self.config.camera].data
+        return prepare_images({"rgb": data.rgb, "depth": data.depth}, self.config)
 
     @torch.inference_mode()
     def __call__(self, observations):
@@ -67,7 +67,7 @@ def load_policy(env, checkpoint: Path, *, task_name: str):
         raise ValueError("SuperMimic checkpoint lacks its actor state")
     if config.visual:
         actor = VisualPolicy(
-            obs_dim, action_dim, (config.image_height, config.image_width), 1,
+            obs_dim, action_dim, (config.image_height, config.image_width), image_channels(config),
             hidden=config.policy_hidden, amp=config.amp,
         ).to(env.device)
     else:

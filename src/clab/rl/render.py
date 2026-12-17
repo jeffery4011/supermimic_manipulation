@@ -45,9 +45,11 @@ class ImaginationRenderer:
         self.model = sim.wp_model
         mj_model = sim.mj_model
         # Rendering never reads contacts or constraints, so its Data gets a token budget instead of the physics one
-        # (which is sized for the collection worlds and would be allocated again for every imagined state).
+        # (which is sized for the collection worlds and would be allocated again for every imagined state). The
+        # template mj_data's own contacts/constraints must still fit (put_data checks).
         self.data = mjw.put_data(
-            mj_model, sim.mj_data, nworld=batch, nconmax=contact_budget, njmax=contact_budget
+            mj_model, sim.mj_data, nworld=batch,
+            nconmax=max(contact_budget, sim.mj_data.ncon), njmax=max(contact_budget, sim.mj_data.nefc),
         )
         ref = self.sensors[0].cfg
         active = {s.camera_idx for s in self.sensors}

@@ -116,6 +116,22 @@ def prepare_depth(depth: torch.Tensor, near: float, far: float) -> torch.Tensor:
     return ((depth - near) / (far - near) - 0.5).permute(0, 3, 1, 2)
 
 
+def prepare_rgb(rgb: torch.Tensor) -> torch.Tensor:
+    """(B, H, W, 3) uint8 -> (B, 3, H, W) float in [-0.5, 0.5]."""
+    return (rgb.float() / 255.0 - 0.5).permute(0, 3, 1, 2)
+
+
+def prepare_images(images: dict, cfg) -> torch.Tensor:
+    """Encoder input from a renderer or camera-sensor result ({'rgb': ..., 'depth': ...}), per `cfg.modality`."""
+    if cfg.modality == "rgb":
+        return prepare_rgb(images["rgb"])
+    return prepare_depth(images["depth"], cfg.depth_near, cfg.depth_far)
+
+
+def image_channels(cfg) -> int:
+    return 3 if cfg.modality == "rgb" else 1
+
+
 class VisualPolicy(nn.Module):
     """`Policy`-compatible wrapper: running observation normalization, then `VisualActor(obs, images)`."""
 

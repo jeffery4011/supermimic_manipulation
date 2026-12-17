@@ -30,7 +30,7 @@ from .buffer import ReplayBuffer
 from .config import SuperMimicConfig
 from .networks import ACTOR_INPUT_NORMALIZATION
 from .timing import CompileTiming, DiagnosticTiming
-from .visual import prepare_depth
+from .visual import prepare_images
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -448,11 +448,12 @@ class SuperMimicRunner:
         finish()
 
     def _collection_images(self):
-        """Depth from the env's own camera for a visual actor, scaled as the imagined renders are."""
+        """Images from the env's own camera for a visual actor, scaled as the imagined renders are."""
         cfg = self.agent.cfg
         if not cfg.visual:
             return None
-        return prepare_depth(self.env.scene.sensors[cfg.camera].data.depth, cfg.depth_near, cfg.depth_far)
+        data = self.env.scene.sensors[cfg.camera].data
+        return prepare_images({"rgb": data.rgb, "depth": data.depth}, cfg)
 
     def _observe_rows(self, rows):
         data = self.buffer.data

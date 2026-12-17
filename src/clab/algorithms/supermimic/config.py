@@ -49,6 +49,7 @@ class SuperMimicConfig:
     # states are rendered with clab.rl.render outside the compiled step; see algorithms/supermimic/visual.py.
     visual: bool = False
     camera: str = "wrist_camera"
+    modality: str = "depth"  # "depth" (metres, one channel) or "rgb" (three channels); the camera must render it
     image_height: int = 36
     image_width: int = 64
     depth_near: float = 0.1  # metres; depth is clipped to [near, far] and scaled to [-0.5, 0.5]
@@ -60,6 +61,8 @@ class SuperMimicConfig:
         self.validate()
 
     def validate(self) -> None:
+        if self.visual and self.modality not in ("depth", "rgb"):
+            raise ValueError("modality must be 'depth' or 'rgb'")
         if self.visual and (self.image_height < 8 or self.image_width < 8 or not 0 <= self.depth_near < self.depth_far):
             raise ValueError("visual actor needs an image of at least 8x8 and 0 <= depth_near < depth_far")
         if self.optimizer not in ("muon", "adam", "hybrid"):

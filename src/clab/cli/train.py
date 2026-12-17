@@ -86,6 +86,7 @@ def add_arguments(parser):
                         help="actor sees depth from --camera plus proprioception, never object poses")
     parser.add_argument("--camera", choices=("wrist_camera", "env_camera", "overview"),
                         help="camera for the visual actor (default: wrist_camera)")
+    parser.add_argument("--modality", choices=("depth", "rgb"), help="visual actor input (default: depth)")
     parser.add_argument("--image-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
                         help="visual actor image size, 16:9 (default: 64 36)")
     parser.add_argument("--action-noise", type=float, help="collection noise standard deviation (default: 0.1)")
@@ -144,6 +145,8 @@ def run(args):
         algo_overrides["visual"] = True
     if args.camera is not None:
         algo_overrides["camera"] = args.camera
+    if args.modality is not None:
+        algo_overrides["modality"] = args.modality
     if args.image_size is not None:
         algo_overrides["image_width"], algo_overrides["image_height"] = args.image_size
     if algo_overrides:

@@ -73,3 +73,19 @@ def test_default_actor_has_no_object_state_path():
     except ValueError:
         return
     raise AssertionError("state path should be unavailable without a teacher")
+
+
+def test_prepare_images_modalities():
+    from types import SimpleNamespace
+
+    from clab.algorithms.supermimic.visual import image_channels, prepare_images
+
+    rgb = torch.randint(0, 256, (B, 36, 64, 3), dtype=torch.uint8)
+    depth = torch.rand(B, 36, 64, 1) * 2
+    images = {"rgb": rgb, "depth": depth}
+    cfg_rgb = SimpleNamespace(modality="rgb", depth_near=0.1, depth_far=1.5)
+    cfg_depth = SimpleNamespace(modality="depth", depth_near=0.1, depth_far=1.5)
+    a, b = prepare_images(images, cfg_rgb), prepare_images(images, cfg_depth)
+    assert a.shape == (B, 3, 36, 64) and b.shape == (B, 1, 36, 64)
+    assert a.min() >= -0.5 and a.max() <= 0.5 and b.min() >= -0.5 and b.max() <= 0.5
+    assert image_channels(cfg_rgb) == 3 and image_channels(cfg_depth) == 1
