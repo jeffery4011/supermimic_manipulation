@@ -18,6 +18,7 @@ encoder, or touch the world model/critic. Observations are the 5-frame actor his
 from __future__ import annotations
 
 import torch
+from rsl_rl.modules import EmpiricalNormalization
 from torch import nn
 
 from .networks import mlp, run_mlp
@@ -106,3 +107,37 @@ class VisualActor(nn.Module):
         with torch.no_grad():
             target = self.latent(obs)
         return ((self.latent(obs, image) - target) ** 2).mean(-1)
+
+
+def prepare_depth(depth: torch.Tensor, near: float, far: float) -> torch.Tensor:
+    """(B, H, W, 1) metres from the renderer or a camera sensor -> (B, 1, H, W) in [-0.5, 0.5]. Shared by collection
+    and imagination so both feed the encoder identical statistics. Misses (<= 0 or inf) read as far."""
+    depth = torch.where(depth > 0, depth, torch.full_like(depth, far)).clamp(near, far)
+    return ((depth - near) / (far - near) - 0.5).permute(0, 3, 1, 2)
+
+
+class VisualPolicy(nn.Module):
+    """`Policy`-compatible wrapper: running observation normalization, then `VisualActor(obs, images)`."""
+
+    def __init__(self, obs_dim: int, action_dim: int, image_shape, image_channels=1, *, hidden=(2048, 1024, 512, 256),
+                 amp="none", teacher=False, **actor_kwargs):
+        super().__init__()
+        self.obs_norm = EmpiricalNormalization(obs_dim)
+        self.actor = VisualActor(obs_dim, action_dim, image_shape, image_channels, hidden=hidden, amp=amp,
+                                 teacher=teacher, **actor_kwargs)
+
+    @property
+    def mlps(self):
+        """The MLP stacks whose hidden matrices the Muon optimizer handles."""
+        actor = self.actor
+        return tuple(m for m in (actor.state_encoder, actor.image_encoder.head, actor.decoder) if m is not None)
+
+    def forward(self, obs, images=None):
+        if images is None:
+            raise ValueError("VisualPolicy needs images; the object-state path is only for a teacher actor")
+        return self.actor(self.obs_norm(obs), images)
+
+    def validate_normalization(self) -> None:
+        from .networks import Policy
+
+        Policy.validate_normalization(self)

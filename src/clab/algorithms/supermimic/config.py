@@ -45,6 +45,14 @@ class SuperMimicConfig:
     # one start among hundreds of rows. A reset curriculum places its hardest
     # decisions there (for example whether to keep a grasped object).
     reset_start_fraction: float = 0.0
+    # Visual actor: images (depth from one camera) plus proprioception, no object pose in the actor input. Imagined
+    # states are rendered with clab.rl.render outside the compiled step; see algorithms/supermimic/visual.py.
+    visual: bool = False
+    camera: str = "wrist_camera"
+    image_height: int = 36
+    image_width: int = 64
+    depth_near: float = 0.1  # metres; depth is clipped to [near, far] and scaled to [-0.5, 0.5]
+    depth_far: float = 1.5
 
     def __post_init__(self) -> None:
         for name in ("wm_hidden", "policy_hidden", "critic_hidden"):
@@ -52,6 +60,8 @@ class SuperMimicConfig:
         self.validate()
 
     def validate(self) -> None:
+        if self.visual and (self.image_height < 8 or self.image_width < 8 or not 0 <= self.depth_near < self.depth_far):
+            raise ValueError("visual actor needs an image of at least 8x8 and 0 <= depth_near < depth_far")
         if self.optimizer not in ("muon", "adam", "hybrid"):
             raise ValueError("optimizer must be 'muon', 'adam', or 'hybrid'")
         if self.amp not in ("none", "bf16"):

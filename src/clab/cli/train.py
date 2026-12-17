@@ -82,6 +82,12 @@ def add_arguments(parser):
     parser.add_argument("--no-compile", action="store_true", help="run model and policy updates eagerly")
     parser.add_argument("--resume", type=Path, help="restore a checkpoint and refill replay")
     parser.add_argument("--optimizer", choices=("muon", "adam", "hybrid"), help="learning optimizer (default: muon)")
+    parser.add_argument("--visual", action="store_true",
+                        help="actor sees depth from --camera plus proprioception, never object poses")
+    parser.add_argument("--camera", choices=("wrist_camera", "env_camera", "overview"),
+                        help="camera for the visual actor (default: wrist_camera)")
+    parser.add_argument("--image-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
+                        help="visual actor image size, 16:9 (default: 64 36)")
     parser.add_argument("--action-noise", type=float, help="collection noise standard deviation (default: 0.1)")
     parser.add_argument("--action-noise-after-model-phase", type=float,
                         help="collection noise after world-model warmup (default: inherit --action-noise)")
@@ -134,6 +140,12 @@ def run(args):
         )
         if getattr(args, key) is not None
     }
+    if args.visual:
+        algo_overrides["visual"] = True
+    if args.camera is not None:
+        algo_overrides["camera"] = args.camera
+    if args.image_size is not None:
+        algo_overrides["image_width"], algo_overrides["image_height"] = args.image_size
     if algo_overrides:
         algorithm = replace(algorithm, **algo_overrides)
     overrides = {

@@ -21,6 +21,7 @@ from torch.optim._muon import _adjust_lr, _zeropower_via_newtonschulz
 
 from .config import SuperMimicConfig
 from .networks import Critic, Policy, WorldModel, WorldModelEnsemble
+from .visual import VisualPolicy, prepare_depth
 from .wm_graph import PolicyUpdateGraph, WorldModelUpdateGraph
 
 
@@ -99,7 +100,8 @@ class _MuonAndAdamW:
     """Step and checkpoint the two optimizers for one network or ensemble."""
 
     def __init__(self, model, learning_rate, betas):
-        mlps = model.nets if isinstance(model, WorldModelEnsemble) else (model.net,)
+        # Muon takes the hidden MLP matrices; conv layers and everything else stay on AdamW (as in SuperVisualMimic).
+        mlps = model.nets if isinstance(model, WorldModelEnsemble) else getattr(model, "mlps", None) or (model.net,)
         hidden_weights = [
             layer.weight for mlp in mlps for layer in mlp[:-1] if isinstance(layer, nn.Linear)
         ]
@@ -259,9 +261,16 @@ class SuperMimicAgent:
                 members=cfg.wm_ensemble_size,
             )
         self.wm = self.wm.to(self.device)
-        self.policy = Policy(mdp.obs_dim, mdp.action_dim, cfg.policy_hidden, amp=cfg.amp).to(
-            self.device
-        )
+        if cfg.visual:
+            self.policy = VisualPolicy(
+                mdp.obs_dim, mdp.action_dim, (cfg.image_height, cfg.image_width), 1,
+                hidden=cfg.policy_hidden, amp=cfg.amp,
+            ).to(self.device)
+        else:
+            self.policy = Policy(mdp.obs_dim, mdp.action_dim, cfg.policy_hidden, amp=cfg.amp).to(
+                self.device
+            )
+        self.renderer = None  # set by set_renderer for a visual actor
         self.critic = Critic(
             mdp.critic_dim, cfg.critic_hidden, cfg.normalizer_max_count, amp=cfg.amp,
             std_floor=getattr(mdp, "critic_std_floor", None),
@@ -347,7 +356,7 @@ class SuperMimicAgent:
         )
         self._policy_graph = (
             PolicyUpdateGraph(self.device, self.policy_optimizer.param_groups[0]["lr"])
-            if enabled and self.device.type == "cuda" and not chunked
+            if enabled and self.device.type == "cuda" and not chunked and not self.cfg.visual
             else None
         )
 
@@ -526,7 +535,22 @@ class SuperMimicAgent:
         "imagined observation",
     )
 
-    def _imagine_step(self, state, obs, context, index=None):
+    def set_renderer(self, renderer) -> None:
+        """Attach an `ImaginationRenderer` built for the imagination batch (the microbatch when chunked)."""
+        if not self.cfg.visual:
+            raise ValueError("A renderer is only used by a visual actor (cfg.visual)")
+        self.renderer = renderer
+
+    def _render(self, state, context):
+        """Stop-gradient depth for the visual actor, outside the compiled step: Warp kernels cannot be traced."""
+        if not self.cfg.visual:
+            return None
+        if self.renderer is None:
+            raise ValueError("A visual actor needs set_renderer before imagination")
+        depth = self.renderer.render(state.detach(), context.detach())[self.cfg.camera]["depth"]
+        return prepare_depth(depth, self.cfg.depth_near, self.cfg.depth_far)
+
+    def _imagine_step(self, state, obs, context, index=None, images=None):
         """One imagined transition as a pure tensor function (optionally compiled).
 
         Validity is returned as device flags rather than checked here, so the
@@ -534,7 +558,7 @@ class SuperMimicAgent:
         the loss, targets and gradient norms after the update.
         """
         features = self.mdp.critic_features(state, context, obs)
-        action = self.policy(obs)
+        action = self.policy(obs, images)
         command, setpoint, tendon = self.mdp.command_inputs(state, action, context)
         if self.cfg.wm_ensemble_size == 1:
             delta = self.wm.predict_delta(command)
@@ -616,7 +640,9 @@ class SuperMimicAgent:
         in_range = torch.ones((), dtype=torch.bool, device=self.device)
         for step in range(cfg.horizon):
             feature, next_state, reward, done, next_obs, flags, ok_range, disagreement = (
-                imagine_step(state, obs, context, None if indices is None else indices[step])
+                imagine_step(
+                    state, obs, context, None if indices is None else indices[step], self._render(state, context)
+                )
             )
             disagreements.append(disagreement)
             if step == 0:  # Static shapes; checking once needs no synchronization.

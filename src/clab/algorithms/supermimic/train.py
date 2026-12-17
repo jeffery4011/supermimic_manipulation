@@ -20,8 +20,9 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.utils.os import dump_yaml
 
-from clab.rl.adapter import KukaAdapter
+from clab.rl.adapter import KukaAdapter, _binding
 from clab.rl.env_cfg import make_train_env_cfg
+from clab.rl.render import ImaginationRenderer
 from clab.rl.tasks.drawer.binding import DrawerAdapter
 from clab.simulation import configure_cuda_graph
 
@@ -108,7 +109,10 @@ def train(
     if not device.startswith("cuda") or not torch.cuda.is_available():
         raise ValueError("SuperMimic training requires an available CUDA device")
     bank = Path(reset_bank).resolve(strict=True)
-    cfg = make_train_env_cfg(task, num_envs, bank, play=False, seed=seed, latency_steps=latency_steps)
+    cfg = make_train_env_cfg(
+        task, num_envs, bank, play=False, seed=seed, latency_steps=latency_steps,
+        cameras=algorithm.visual, camera_size=(algorithm.image_width, algorithm.image_height),
+    )
     if nconmax is not None:
         cfg.sim.nconmax = nconmax
     if njmax is not None:
@@ -209,6 +213,11 @@ def train(
             task=task,
             logger=logger,
         )
+        if algorithm.visual:
+            batch = algorithm.policy_microbatch_size or algorithm.policy_batch_size
+            runner.agent.set_renderer(ImaginationRenderer(
+                env, _binding(env), batch=batch, cameras=(algorithm.camera,), data=("depth",)
+            ))
         if resume:
             runner.load(Path(resume).resolve(strict=True))
         with runner.compiler:

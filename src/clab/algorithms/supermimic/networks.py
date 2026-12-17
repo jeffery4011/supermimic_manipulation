@@ -221,7 +221,7 @@ class Policy(nn.Module):
             self.net[-1].weight.mul_(0.01)
             self.net[-1].bias.zero_()
 
-    def forward(self, obs):
+    def forward(self, obs, images=None):
         return run_mlp(self.net, self.obs_norm(obs), self.amp)
 
     def validate_normalization(self) -> None:

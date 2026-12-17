@@ -30,6 +30,7 @@ from .buffer import ReplayBuffer
 from .config import SuperMimicConfig
 from .networks import ACTOR_INPUT_NORMALIZATION
 from .timing import CompileTiming, DiagnosticTiming
+from .visual import prepare_depth
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -378,7 +379,7 @@ class SuperMimicRunner:
             diagnose = self.sim_steps % self.run_config.diagnostic_interval == 0
             if diagnose:
                 errors = timing.measure(self.adapter.observation_errors, state, context, obs)
-            action = policy(obs)
+            action = policy(obs, self._collection_images())
             action = self._explore(action + noise * torch.randn_like(action))
             action_finite = torch.isfinite(action)
             # Keep simulator inputs finite and report bad actions at the collection boundary.
@@ -445,6 +446,13 @@ class SuperMimicRunner:
         if defer_wm_norm or defer_obs_norm:
             return finish
         finish()
+
+    def _collection_images(self):
+        """Depth from the env's own camera for a visual actor, scaled as the imagined renders are."""
+        cfg = self.agent.cfg
+        if not cfg.visual:
+            return None
+        return prepare_depth(self.env.scene.sensors[cfg.camera].data.depth, cfg.depth_near, cfg.depth_far)
 
     def _observe_rows(self, rows):
         data = self.buffer.data
