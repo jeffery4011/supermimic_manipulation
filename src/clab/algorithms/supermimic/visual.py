@@ -1,0 +1,102 @@
+"""Visual actor: a privileged state encoder and a depth/RGB encoder that share one motor decoder.
+
+The layout follows SuperVisualMimic (Liu, You et al.): both encoders map to a tanh-bounded latent z; one decoder
+maps (z, proprioception history) to the action; the visual latent is pulled toward the stop-gradient state latent
+on the same state (latent alignment). Only the visual encoder and the decoder are needed at deployment.
+The CNN is written from the paper's description (3 conv layers 16/32/64, stride 2, ELU, linear 128), not copied.
+
+Owns the modules and the alignment loss. Does not render images (clab.rl.render), choose which worlds use which
+encoder, or touch the world model/critic. Observations are the 5-frame actor history of 51-D frames
+(clab.rl.kuka_mdp): per frame the proprioception is previous action, arm joints, driver angle and the tool pose.
+
+    actor = VisualActor(obs_dim=255, action_dim=7, image_shape=(36, 64), image_channels=1)
+    action = actor(obs, image)          # visual path
+    action = actor(obs)                 # privileged state path (teacher)
+    loss = actor.alignment_loss(obs, image)
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import nn
+
+from .networks import mlp, run_mlp
+
+FRAME_DIM = 51
+HISTORY = 5
+# Per-frame columns the real robot measures without vision (see clab.rl.kuka_mdp.actor_frame):
+# previous_action (7), arm_q (7), driver_angle (1), tcp pose (9).
+PROPRIO_COLUMNS = tuple(range(9, 33))
+
+
+def proprio_index(frame_dim: int = FRAME_DIM, history: int = HISTORY, columns=PROPRIO_COLUMNS) -> torch.Tensor:
+    """Indices into the flattened (history * frame_dim) observation that carry proprioception."""
+    return torch.tensor([t * frame_dim + c for t in range(history) for c in columns], dtype=torch.long)
+
+
+class ImageEncoder(nn.Module):
+    """Small CNN over an image, then an MLP joining its feature with the proprioception history."""
+
+    def __init__(self, image_shape, image_channels, proprio_dim, hidden, latent_dim, feature_dim=128):
+        super().__init__()
+        self.cnn = nn.Sequential(
+            nn.Conv2d(image_channels, 16, 5, stride=2, padding=2), nn.ELU(),
+            nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.ELU(),
+            nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.ELU(),
+            nn.Flatten(),
+        )
+        with torch.no_grad():
+            flat = self.cnn(torch.zeros(1, image_channels, *image_shape)).shape[1]
+        self.project = nn.Linear(flat, feature_dim)
+        self.head = mlp(feature_dim + proprio_dim, hidden, latent_dim)
+
+    def forward(self, image: torch.Tensor, proprio: torch.Tensor) -> torch.Tensor:
+        feature = nn.functional.elu(self.project(self.cnn(image)))
+        return self.head(torch.cat((feature, proprio), -1))
+
+
+class VisualActor(nn.Module):
+    def __init__(
+        self,
+        obs_dim: int,
+        action_dim: int,
+        image_shape: tuple[int, int],
+        image_channels: int = 1,
+        *,
+        latent_dim: int = 32,
+        hidden=(2048, 1024, 512, 256),
+        image_hidden=(512, 256),
+        amp: str = "none",
+    ):
+        super().__init__()
+        self.amp, self.latent_dim = amp, latent_dim
+        self.register_buffer("proprio_index", proprio_index(), persistent=False)
+        proprio_dim = len(self.proprio_index)
+        if obs_dim != FRAME_DIM * HISTORY:
+            raise ValueError(f"expected a {HISTORY}-frame history of {FRAME_DIM}-D frames, got obs_dim {obs_dim}")
+        self.state_encoder = mlp(obs_dim, hidden, latent_dim)
+        self.image_encoder = ImageEncoder(image_shape, image_channels, proprio_dim, image_hidden, latent_dim)
+        self.decoder = mlp(latent_dim + proprio_dim, hidden, action_dim)
+        with torch.no_grad():
+            self.decoder[-1].weight.mul_(0.01)
+            self.decoder[-1].bias.zero_()
+
+    def _proprio(self, obs):
+        return obs[..., self.proprio_index]
+
+    def latent(self, obs: torch.Tensor, image: torch.Tensor | None = None) -> torch.Tensor:
+        if image is None:
+            return torch.tanh(run_mlp(self.state_encoder, obs, self.amp))
+        return torch.tanh(self.image_encoder(image, self._proprio(obs)))
+
+    def forward(self, obs: torch.Tensor, image: torch.Tensor | None = None) -> torch.Tensor:
+        z = self.latent(obs, image)
+        return run_mlp(self.decoder, torch.cat((z, self._proprio(obs)), -1), self.amp)
+
+    def alignment_loss(self, obs: torch.Tensor, image: torch.Tensor) -> torch.Tensor:
+        """Per-sample mean squared distance of the visual latent to the stop-gradient state latent.
+
+        Only the visual encoder receives gradient (the target is detached, and the proprioception input is shared)."""
+        with torch.no_grad():
+            target = self.latent(obs)
+        return ((self.latent(obs, image) - target) ** 2).mean(-1)
