@@ -97,6 +97,8 @@ def add_arguments(parser):
                              "(default: wrist_camera)")
     parser.add_argument("--teacher", action="store_true",
                         help="train a privileged state-encoder teacher with the image encoder aligned to it (training only)")
+    parser.add_argument("--teacher-only", action="store_true",
+                        help="diagnostic: state encoder + latent bottleneck + decoder only, no cameras, all worlds")
     parser.add_argument("--teacher-fraction", type=float, help="fraction of worlds acting through the teacher (0.5)")
     parser.add_argument("--alignment-weight", type=float, help="latent alignment loss weight (0.1)")
     parser.add_argument("--modality", choices=("depth", "rgb"), help="visual actor input (default: depth)")
@@ -158,6 +160,8 @@ def run(args):
         algo_overrides["visual"] = True
     if args.camera is not None:
         algo_overrides["camera"] = args.camera
+    if args.teacher_only:
+        algo_overrides["teacher_only"] = True
     if args.teacher:
         algo_overrides["teacher"] = True
     if args.teacher_fraction is not None:

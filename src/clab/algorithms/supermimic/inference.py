@@ -11,7 +11,7 @@ import torch
 
 from .config import SuperMimicConfig
 from .networks import ACTOR_INPUT_NORMALIZATION, Policy
-from .visual import VisualPolicy, image_channels, prepare_images, sensor_images
+from .visual import TeacherPolicy, VisualPolicy, image_channels, prepare_images, sensor_images
 
 
 class SuperMimicPolicy:
@@ -69,6 +69,8 @@ def load_policy(env, checkpoint: Path, *, task_name: str):
             obs_dim, action_dim, (config.image_height, config.image_width), image_channels(config),
             hidden=config.policy_hidden, amp=config.amp, cameras=len(config.cameras), teacher=config.teacher,
         ).to(env.device)
+    elif config.teacher_only:
+        actor = TeacherPolicy(obs_dim, action_dim, hidden=config.policy_hidden, amp=config.amp).to(env.device)
     else:
         actor = Policy(obs_dim, action_dim, config.policy_hidden, amp=config.amp).to(env.device)
     actor.load_state_dict(agent["policy"], strict=True)

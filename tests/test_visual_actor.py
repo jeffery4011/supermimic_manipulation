@@ -154,3 +154,16 @@ def test_deployed_policy_is_image_only_and_ignores_object_columns():
         mixed = _policy(fraction=0.5).eval()
         mixed.load_state_dict(policy.state_dict())
         assert not torch.equal(mixed(obs, images), mixed(scrambled.view(8, -1), images))  # teacher rows do read objects
+
+
+def test_teacher_only_policy_shapes_and_object_dependence():
+    from clab.algorithms.supermimic.visual import TeacherPolicy
+
+    policy = TeacherPolicy(FRAME_DIM * HISTORY, A, hidden=(64, 32))
+    obs = torch.randn(8, FRAME_DIM * HISTORY)
+    action, align = policy.act(obs)
+    assert action.shape == (8, A) and torch.all(align == 0)
+    scrambled = obs.clone().view(8, HISTORY, FRAME_DIM)
+    scrambled[:, :, :9] = torch.randn_like(scrambled[:, :, :9])
+    assert not torch.equal(policy(obs), policy(scrambled.view(8, -1)))  # it reads the object columns
+    assert len(policy.mlps) == 2

@@ -52,6 +52,8 @@ class SuperMimicConfig:
     # Privileged teacher (reads object poses) trained jointly with the image encoder through one decoder, as in
     # SuperVisualMimic; the image encoder is pulled to the teacher latent. Training only: the deployed actor is image-only.
     teacher: bool = False
+    # Diagnostic: only the teacher branch (state encoder + latent bottleneck + decoder), no cameras, all worlds on it.
+    teacher_only: bool = False
     teacher_fraction: float = 0.5
     alignment_weight: float = 0.1
     modality: str = "depth"  # "depth" (metres, one channel) or "rgb" (three channels); the camera must render it
@@ -70,6 +72,8 @@ class SuperMimicConfig:
         return tuple(self.camera.split(","))
 
     def validate(self) -> None:
+        if self.teacher_only and (self.visual or self.teacher):
+            raise ValueError("teacher_only is the state-only teacher branch: no visual, no teacher split")
         if self.teacher and not self.visual:
             raise ValueError("teacher needs visual (it trains the image encoder against it)")
         if not 0 <= self.teacher_fraction < 1 or self.alignment_weight < 0:

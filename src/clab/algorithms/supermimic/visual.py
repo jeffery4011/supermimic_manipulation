@@ -206,3 +206,39 @@ class VisualPolicy(nn.Module):
         from .networks import Policy
 
         Policy.validate_normalization(self)
+
+
+class TeacherPolicy(nn.Module):
+    """The privileged half of the visual actor on its own: state encoder -> 32-D tanh latent -> shared-style decoder
+    (latent + proprioception). No images and no student. It isolates whether the teacher's bottleneck and decoder can
+    learn the task when every world acts through it; `Policy`-compatible (obs_norm, forward, act, mlps)."""
+
+    def __init__(self, obs_dim: int, action_dim: int, *, latent_dim=32, hidden=(2048, 1024, 512, 256), amp="none"):
+        super().__init__()
+        if obs_dim != FRAME_DIM * HISTORY:
+            raise ValueError(f"expected a {HISTORY}-frame history of {FRAME_DIM}-D frames, got obs_dim {obs_dim}")
+        self.amp = amp
+        self.obs_norm = EmpiricalNormalization(obs_dim)
+        self.register_buffer("proprio_index", proprio_index(), persistent=False)
+        self.state_encoder = mlp(obs_dim, hidden, latent_dim)
+        self.decoder = mlp(latent_dim + len(self.proprio_index), hidden, action_dim)
+        with torch.no_grad():
+            self.decoder[-1].weight.mul_(0.01)
+            self.decoder[-1].bias.zero_()
+
+    @property
+    def mlps(self):
+        return (self.state_encoder, self.decoder)
+
+    def forward(self, obs, images=None):
+        x = self.obs_norm(obs)
+        z = torch.tanh(run_mlp(self.state_encoder, x, self.amp))
+        return run_mlp(self.decoder, torch.cat((z, x[..., self.proprio_index]), -1), self.amp)
+
+    def act(self, obs, images=None):
+        return self(obs), obs.new_zeros(obs.shape[0])
+
+    def validate_normalization(self) -> None:
+        from .networks import Policy
+
+        Policy.validate_normalization(self)

@@ -21,7 +21,7 @@ from torch.optim._muon import _adjust_lr, _zeropower_via_newtonschulz
 
 from .config import SuperMimicConfig
 from .networks import Critic, Policy, WorldModel, WorldModelEnsemble
-from .visual import VisualPolicy, image_channels, prepare_images
+from .visual import TeacherPolicy, VisualPolicy, image_channels, prepare_images
 from .wm_graph import PolicyUpdateGraph, WorldModelUpdateGraph
 
 
@@ -267,6 +267,10 @@ class SuperMimicAgent:
                 hidden=cfg.policy_hidden, amp=cfg.amp, cameras=len(cfg.cameras),
                 teacher=cfg.teacher, teacher_fraction=cfg.teacher_fraction,
             ).to(self.device)
+        elif cfg.teacher_only:
+            self.policy = TeacherPolicy(mdp.obs_dim, mdp.action_dim, hidden=cfg.policy_hidden, amp=cfg.amp).to(
+                self.device
+            )
         else:
             self.policy = Policy(mdp.obs_dim, mdp.action_dim, cfg.policy_hidden, amp=cfg.amp).to(
                 self.device
