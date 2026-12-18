@@ -89,6 +89,7 @@ def train(
     nconmax: int | None = None,
     njmax: int | None = None,
     resume: Path | None = None,
+    init_from: Path | None = None,
     logger: str = "tensorboard",
     cuda_graph_mode: str = "substeps",
     smoke: bool = False,
@@ -218,6 +219,10 @@ def train(
             runner.agent.set_renderer(ImaginationRenderer(
                 env, _binding(env), batch=batch, cameras=algorithm.cameras, data=(algorithm.modality,)
             ))
+        if init_from:
+            warm = torch.load(Path(init_from).resolve(strict=True), map_location=device, weights_only=True)
+            runner.agent.init_from_teacher(warm["agent"])
+            metadata["init_from"] = str(init_from)
         if resume:
             runner.load(Path(resume).resolve(strict=True))
         with runner.compiler:

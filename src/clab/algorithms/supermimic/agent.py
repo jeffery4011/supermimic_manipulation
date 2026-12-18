@@ -266,6 +266,7 @@ class SuperMimicAgent:
                 mdp.obs_dim, mdp.action_dim, (cfg.image_height, cfg.image_width), image_channels(cfg),
                 hidden=cfg.policy_hidden, amp=cfg.amp, cameras=len(cfg.cameras),
                 teacher=cfg.teacher, teacher_fraction=cfg.teacher_fraction,
+                student_decoder_grad=cfg.student_decoder_grad,
             ).to(self.device)
         elif cfg.teacher_only:
             self.policy = TeacherPolicy(mdp.obs_dim, mdp.action_dim, hidden=cfg.policy_hidden, amp=cfg.amp).to(
@@ -901,6 +902,21 @@ class SuperMimicAgent:
             "world_model_updates": self.world_model_updates,
             "policy_updates": self.policy_updates,
         }
+
+    def init_from_teacher(self, state: dict) -> None:
+        """Warm start from a finished teacher-only (or state-only visual-free) checkpoint's `agent` state: world model,
+        critic, observation normalizer, state encoder and decoder. The image encoder keeps its initialization and
+        optimizers start fresh. The saved teacher must match this agent's hidden sizes and MDP."""
+        self.wm.load_state_dict(state["world_model"], strict=True)
+        self.critic.load_state_dict(state["critic"], strict=True)
+        saved = state["policy"]
+        remap = {}
+        for key, value in saved.items():
+            head = key.split(".", 1)[0]
+            remap[("actor." + key) if head in ("state_encoder", "decoder") else key] = value
+        missing, unexpected = self.policy.load_state_dict(remap, strict=False)
+        if unexpected or any(not k.startswith("actor.image_encoder.") for k in missing):
+            raise ValueError(f"Teacher checkpoint does not fit the visual actor: missing {missing}, unexpected {unexpected}")
 
     def load_state_dict(self, state: dict) -> None:
         """Restore model and optimizer states; the caller validates the task and config."""

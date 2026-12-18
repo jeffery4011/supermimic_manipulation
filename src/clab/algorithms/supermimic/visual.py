@@ -18,6 +18,7 @@ encoder, or touch the world model/critic. Observations are the 5-frame actor his
 from __future__ import annotations
 
 import torch
+import torch.nn.functional as F
 from rsl_rl.modules import EmpiricalNormalization
 from torch import nn
 
@@ -82,6 +83,7 @@ class VisualActor(nn.Module):
     ):
         super().__init__()
         self.amp, self.latent_dim = amp, latent_dim
+        self.student_decoder_grad = True
         self.register_buffer("proprio_index", proprio_index(), persistent=False)
         proprio_dim = len(self.proprio_index)
         if obs_dim != FRAME_DIM * HISTORY:
@@ -128,8 +130,25 @@ class VisualActor(nn.Module):
             align = torch.cat((obs.new_zeros(teacher_rows), ((visual - target) ** 2).mean(-1)))
             if teacher_rows:
                 z = torch.cat((self.latent(obs[:teacher_rows]), visual))
-        action = run_mlp(self.decoder, torch.cat((z, self._proprio(obs)), -1), self.amp)
+        x = torch.cat((z, self._proprio(obs)), -1)
+        if self.student_decoder_grad or teacher_rows == 0:
+            return run_mlp(self.decoder, x, self.amp), align
+        # Student rows go through a detached copy of the decoder: their gradient reaches the image encoder only.
+        action = torch.cat((run_mlp(self.decoder, x[:teacher_rows], self.amp),
+                            self._decode_detached(x[teacher_rows:])))
         return action, align
+
+    def _decode_detached(self, x: torch.Tensor) -> torch.Tensor:
+        """The decoder applied with detached weights (same math as run_mlp, gradient only to the input)."""
+        def run(h):
+            for layer in self.decoder:
+                h = F.linear(h, layer.weight.detach(), layer.bias.detach()) if isinstance(layer, nn.Linear) else layer(h)
+            return h
+
+        if self.amp == "none":
+            return run(x)
+        with torch.autocast(device_type=x.device.type, dtype=torch.bfloat16):
+            return run(x).float()
 
     def alignment_loss(self, obs: torch.Tensor, image: torch.Tensor) -> torch.Tensor:
         """Per-sample mean squared distance of the visual latent to the stop-gradient state latent.
@@ -178,7 +197,8 @@ class VisualPolicy(nn.Module):
     """`Policy`-compatible wrapper: running observation normalization, then `VisualActor(obs, images)`."""
 
     def __init__(self, obs_dim: int, action_dim: int, image_shape, image_channels=1, *, hidden=(2048, 1024, 512, 256),
-                 amp="none", teacher=False, cameras=1, teacher_fraction=0.5, **actor_kwargs):
+                 amp="none", teacher=False, cameras=1, teacher_fraction=0.5, student_decoder_grad=True,
+                 **actor_kwargs):
         super().__init__()
         # Fraction of each batch (leading rows = leading worlds) that acts through the teacher while training. The
         # deployed/evaluated policy sets it to 0, so it is image-only.
@@ -186,6 +206,7 @@ class VisualPolicy(nn.Module):
         self.obs_norm = EmpiricalNormalization(obs_dim)
         self.actor = VisualActor(obs_dim, action_dim, image_shape, image_channels, hidden=hidden, amp=amp,
                                  teacher=teacher, cameras=cameras, **actor_kwargs)
+        self.actor.student_decoder_grad = student_decoder_grad
 
     @property
     def mlps(self):

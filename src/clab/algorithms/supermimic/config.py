@@ -54,6 +54,9 @@ class SuperMimicConfig:
     teacher: bool = False
     # Diagnostic: only the teacher branch (state encoder + latent bottleneck + decoder), no cameras, all worlds on it.
     teacher_only: bool = False
+    # False: rows acting through the images do not update the decoder (they use a detached copy of its weights), so a
+    # warm-started teacher's decoder is trained by teacher rows only and the student cannot disrupt it.
+    student_decoder_grad: bool = True
     teacher_fraction: float = 0.5
     alignment_weight: float = 0.1
     modality: str = "depth"  # "depth" (metres, one channel) or "rgb" (three channels); the camera must render it

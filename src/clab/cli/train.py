@@ -97,6 +97,11 @@ def add_arguments(parser):
                              "(default: wrist_camera)")
     parser.add_argument("--teacher", action="store_true",
                         help="train a privileged state-encoder teacher with the image encoder aligned to it (training only)")
+    parser.add_argument("--init-from", type=Path,
+                        help="warm start the world model, critic, teacher encoder and decoder from a finished "
+                             "teacher-only/state checkpoint (the image encoder stays fresh)")
+    parser.add_argument("--freeze-decoder-for-student", action="store_true",
+                        help="student rows do not update the decoder (only teacher rows do)")
     parser.add_argument("--teacher-only", action="store_true",
                         help="diagnostic: state encoder + latent bottleneck + decoder only, no cameras, all worlds")
     parser.add_argument("--teacher-fraction", type=float, help="fraction of worlds acting through the teacher (0.5)")
@@ -160,6 +165,8 @@ def run(args):
         algo_overrides["visual"] = True
     if args.camera is not None:
         algo_overrides["camera"] = args.camera
+    if args.freeze_decoder_for_student:
+        algo_overrides["student_decoder_grad"] = False
     if args.teacher_only:
         algo_overrides["teacher_only"] = True
     if args.teacher:
@@ -208,6 +215,7 @@ def run(args):
         latency_steps=latency_steps or (0,),
         device=args.device,
         resume=args.resume,
+        init_from=args.init_from,
         cuda_graph_mode=args.cuda_graph_mode,
         smoke=args.smoke,
     )

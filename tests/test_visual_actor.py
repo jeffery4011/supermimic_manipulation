@@ -167,3 +167,35 @@ def test_teacher_only_policy_shapes_and_object_dependence():
     scrambled[:, :, :9] = torch.randn_like(scrambled[:, :, :9])
     assert not torch.equal(policy(obs), policy(scrambled.view(8, -1)))  # it reads the object columns
     assert len(policy.mlps) == 2
+
+
+def test_frozen_decoder_for_student_rows():
+    from clab.algorithms.supermimic.visual import VisualPolicy
+
+    policy = VisualPolicy(FRAME_DIM * HISTORY, A, SHAPE, 1, hidden=(64, 32), image_hidden=(32,), teacher=True,
+                          teacher_fraction=0.5, student_decoder_grad=False)
+    obs, images = torch.randn(8, FRAME_DIM * HISTORY), torch.rand(8, 1, *SHAPE)
+    action, _ = policy.act(obs, images)
+    action[4:].sum().backward()  # student rows only
+    assert all(g is None or not g.any() for g in _grads(policy.actor.decoder))  # decoder untouched by them
+    assert all(g is not None for g in _grads(policy.actor.image_encoder))  # image encoder still trained
+    policy.zero_grad()
+    action, _ = policy.act(obs, images)
+    action[:4].sum().backward()  # teacher rows still train the decoder
+    assert any(g is not None and g.any() for g in _grads(policy.actor.decoder))
+    # Same action values as the ordinary path
+    ordinary = VisualPolicy(FRAME_DIM * HISTORY, A, SHAPE, 1, hidden=(64, 32), image_hidden=(32,), teacher=True,
+                            teacher_fraction=0.5, student_decoder_grad=True)
+    ordinary.load_state_dict(policy.state_dict())
+    assert torch.allclose(ordinary.act(obs, images)[0], policy.act(obs, images)[0], atol=1e-6)
+
+
+def test_warm_start_key_mapping():
+    from clab.algorithms.supermimic.visual import TeacherPolicy, VisualPolicy
+
+    teacher = TeacherPolicy(FRAME_DIM * HISTORY, A, hidden=(64, 32))
+    visual = VisualPolicy(FRAME_DIM * HISTORY, A, SHAPE, 1, hidden=(64, 32), image_hidden=(32,), teacher=True)
+    remap = {("actor." + k) if k.split(".", 1)[0] in ("state_encoder", "decoder") else k: v
+             for k, v in teacher.state_dict().items()}
+    missing, unexpected = visual.load_state_dict(remap, strict=False)
+    assert not unexpected and all(k.startswith("actor.image_encoder.") for k in missing)
