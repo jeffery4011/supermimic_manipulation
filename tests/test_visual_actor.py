@@ -199,3 +199,23 @@ def test_warm_start_key_mapping():
              for k, v in teacher.state_dict().items()}
     missing, unexpected = visual.load_state_dict(remap, strict=False)
     assert not unexpected and all(k.startswith("actor.image_encoder.") for k in missing)
+
+
+def test_multitask_embedding_changes_action_and_single_task_unchanged():
+    from clab.algorithms.supermimic.visual import VisualPolicy
+
+    single = VisualPolicy(FRAME_DIM * HISTORY, A, SHAPE, 1, hidden=(64, 32), image_hidden=(32,))
+    assert single.actor.task_embed is None  # nothing added: old checkpoints load unchanged
+    multi = VisualPolicy(FRAME_DIM * HISTORY, A, SHAPE, 1, hidden=(64, 32), image_hidden=(32,), num_tasks=2)
+    with torch.no_grad():
+        multi.actor.decoder[-1].weight.normal_()  # the zero-initialized head would hide any difference
+    obs, images = torch.randn(4, FRAME_DIM * HISTORY), torch.rand(4, 1, *SHAPE)
+    multi.actor.task_id = 0
+    a0 = multi(obs, images)
+    multi.actor.task_id = 1
+    a1 = multi(obs, images)
+    assert not torch.allclose(a0, a1)
+    # still image + proprioception only: scrambling the object columns changes nothing
+    scrambled = obs.clone().view(4, HISTORY, FRAME_DIM)
+    scrambled[:, :, :9] = torch.randn_like(scrambled[:, :, :9])
+    assert torch.allclose(multi(scrambled.view(4, -1), images), a1)

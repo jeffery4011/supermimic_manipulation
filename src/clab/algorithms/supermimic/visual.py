@@ -80,12 +80,18 @@ class VisualActor(nn.Module):
         amp: str = "none",
         teacher: bool = False,
         cameras: int = 1,
+        num_tasks: int = 1,
+        task_dim: int = 16,
     ):
         super().__init__()
         self.amp, self.latent_dim = amp, latent_dim
         self.student_decoder_grad = True
+        # One policy for several tasks: a learned embedding of the task index joins the proprioception wherever it is
+        # used (image-encoder head and decoder). num_tasks=1 adds nothing, so single-task checkpoints load unchanged.
+        self.task_embed = nn.Embedding(num_tasks, task_dim) if num_tasks > 1 else None
+        self.task_id = 0
         self.register_buffer("proprio_index", proprio_index(), persistent=False)
-        proprio_dim = len(self.proprio_index)
+        proprio_dim = len(self.proprio_index) + (task_dim if num_tasks > 1 else 0)
         if obs_dim != FRAME_DIM * HISTORY:
             raise ValueError(f"expected a {HISTORY}-frame history of {FRAME_DIM}-D frames, got obs_dim {obs_dim}")
         # The teacher reads object poses from the observation, so the deployable actor never needs it; it exists only
@@ -100,7 +106,11 @@ class VisualActor(nn.Module):
             self.decoder[-1].bias.zero_()
 
     def _proprio(self, obs):
-        return obs[..., self.proprio_index]
+        proprio = obs[..., self.proprio_index]
+        if self.task_embed is None:
+            return proprio
+        index = torch.full(proprio.shape[:-1], self.task_id, dtype=torch.long, device=obs.device)
+        return torch.cat((proprio, self.task_embed(index)), -1)
 
     def latent(self, obs: torch.Tensor, image: torch.Tensor | None = None) -> torch.Tensor:
         if image is None:

@@ -68,7 +68,9 @@ def load_policy(env, checkpoint: Path, *, task_name: str):
         actor = VisualPolicy(
             obs_dim, action_dim, (config.image_height, config.image_width), image_channels(config),
             hidden=config.policy_hidden, amp=config.amp, cameras=len(config.cameras), teacher=config.teacher,
+            num_tasks=config.num_tasks,
         ).to(env.device)
+        actor.actor.task_id = config.task_id
     elif config.teacher_only:
         actor = TeacherPolicy(obs_dim, action_dim, hidden=config.policy_hidden, amp=config.amp).to(env.device)
     else:

@@ -54,6 +54,9 @@ class SuperMimicConfig:
     teacher: bool = False
     # Diagnostic: only the teacher branch (state encoder + latent bottleneck + decoder), no cameras, all worlds on it.
     teacher_only: bool = False
+    # Multi-task distilled student: the embedding table size and this checkpoint's task index.
+    num_tasks: int = 1
+    task_id: int = 0
     # False: rows acting through the images do not update the decoder (they use a detached copy of its weights), so a
     # warm-started teacher's decoder is trained by teacher rows only and the student cannot disrupt it.
     student_decoder_grad: bool = True
